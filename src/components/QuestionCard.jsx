@@ -7,7 +7,8 @@ export function QuestionCard({
   answer: propAnswer,
   onAnswerChange: propOnAnswerChange,
   revealedCount: propRevealedCount,
-  onRevealHint: propOnRevealHint
+  onRevealHint: propOnRevealHint,
+  onStopAndAnalyze
 }) {
   const context = useInterviewContext();
 
@@ -94,7 +95,7 @@ export function QuestionCard({
       </div>
 
       {/* Audio Recorder Widget (manages recording and transcript appending via context) */}
-      <AudioRecorderWidget />
+      <AudioRecorderWidget onStopAndAnalyze={onStopAndAnalyze} />
 
       {/* Answer Input */}
       <div className="space-y-2 pt-2">

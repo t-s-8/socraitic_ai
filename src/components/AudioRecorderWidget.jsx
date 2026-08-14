@@ -3,7 +3,7 @@ import { useAudioRecorder } from '../hooks/useAudioRecorder';
 import { useInterviewContext } from '../context/InterviewContext';
 import { transcribeAudio } from '../services/geminiService';
 
-export function AudioRecorderWidget({ onTranscriptReceived, onRecordingComplete }) {
+export function AudioRecorderWidget({ onTranscriptReceived, onRecordingComplete, onStopAndAnalyze }) {
   const {
     currentQuestion,
     appendAnswer,
@@ -35,7 +35,7 @@ export function AudioRecorderWidget({ onTranscriptReceived, onRecordingComplete 
     stopRecording();
   };
 
-  const handleTranscribe = async (blobToTranscribe) => {
+  const handleTranscribeAndTrigger = async (blobToTranscribe) => {
     const targetBlob = blobToTranscribe || audioBlob;
     if (!targetBlob) return;
     setTranscribing(true);
@@ -58,6 +58,10 @@ export function AudioRecorderWidget({ onTranscriptReceived, onRecordingComplete 
       if (onRecordingComplete) {
         onRecordingComplete({ blob: targetBlob, text });
       }
+
+      if (onStopAndAnalyze) {
+        onStopAndAnalyze(text);
+      }
     } catch (err) {
       console.error('Transcription error:', err);
       setTranscribeError(err.message || 'Failed to transcribe audio with Gemini API.');
@@ -72,7 +76,7 @@ export function AudioRecorderWidget({ onTranscriptReceived, onRecordingComplete 
         <div className="flex items-center gap-2 text-primary-fixed-dim">
           <span className="material-symbols-outlined">mic</span>
           <h3 className="font-headline-md text-base font-bold text-on-background">
-            Audio Voice Answer (Gemini 2.5 Flash Speech-to-Text)
+            Audio Voice Answer (Gemini Speech & Analysis)
           </h3>
         </div>
 
@@ -138,13 +142,13 @@ export function AudioRecorderWidget({ onTranscriptReceived, onRecordingComplete 
       {/* Transcribe & Process Section */}
       {audioBlob && !isRecording && (
         <div className="pt-3 border-t border-white/10 space-y-3">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <p className="text-xs text-on-surface-variant">
-              Audio recorded ({formatTime(recordingTime || 5)}). Ready to convert into text and analyze.
+              Audio recorded ({formatTime(recordingTime || 5)}). Ready to convert into text and analyze with Gemini 3.7 Flash.
             </p>
             <button
               type="button"
-              onClick={() => handleTranscribe(audioBlob)}
+              onClick={() => handleTranscribeAndTrigger(audioBlob)}
               disabled={transcribing}
               className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-secondary-container text-primary-fixed-dim font-medium text-xs rounded-lg hover:bg-surface-variant border border-primary-fixed-dim/30 transition-all cursor-pointer disabled:opacity-50"
             >
@@ -156,7 +160,7 @@ export function AudioRecorderWidget({ onTranscriptReceived, onRecordingComplete 
               ) : (
                 <>
                   <span className="material-symbols-outlined text-sm">auto_awesome</span>
-                  <span>Transcribe Spoken Speech</span>
+                  <span>Transcribe & Analyze</span>
                 </>
               )}
             </button>
@@ -171,7 +175,7 @@ export function AudioRecorderWidget({ onTranscriptReceived, onRecordingComplete 
           {transcriptionResult && (
             <div className="bg-surface-container-lowest p-3.5 rounded-lg border border-white/10 space-y-1">
               <span className="font-label-sm text-[10px] uppercase text-primary-fixed-dim tracking-wider font-bold block">
-                Transcribed Audio Text:
+                Transcribed Audio:
               </span>
               <p className="text-xs text-on-background font-body-md leading-relaxed">
                 "{transcriptionResult}"

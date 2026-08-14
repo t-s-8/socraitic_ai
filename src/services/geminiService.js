@@ -1,51 +1,20 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 
 /**
- * JSON Schema definition for Gemini Socratic Evaluation Result
- * Strict JSON schema enforcing:
- * - technicalScore (0-100)
- * - clarityScore (0-100)
- * - strengths (array)
- * - improvements (array)
- * - exampleAnswer (string)
+ * Initialize GoogleGenAI instance loaded strictly from import.meta.env.VITE_GEMINI_API_KEY
  */
-export const analysisResponseSchema = {
-  type: Type.OBJECT,
-  properties: {
-    technicalScore: {
-      type: Type.NUMBER,
-      description: 'Score from 0 to 100 evaluating technical accuracy, correctness, and conceptual depth'
-    },
-    clarityScore: {
-      type: Type.NUMBER,
-      description: 'Score from 0 to 100 evaluating articulation, communication clarity, and structure'
-    },
-    strengths: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-      description: 'List of specific strengths and correct technical insights demonstrated by the candidate'
-    },
-    improvements: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-      description: 'List of actionable suggestions for improvement and key missing concepts or terminology'
-    },
-    exampleAnswer: {
-      type: Type.STRING,
-      description: 'An exemplary, comprehensive model answer demonstrating how to answer the question'
-    }
-  },
-  required: [
-    'technicalScore',
-    'clarityScore',
-    'strengths',
-    'improvements',
-    'exampleAnswer'
-  ]
-};
+function getAIInstance() {
+  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      'Gemini API key missing. Please define VITE_GEMINI_API_KEY in your .env file.'
+    );
+  }
+  return new GoogleGenAI({ apiKey });
+}
 
 /**
- * Helper: Converts an audio Blob to a base64 string
+ * Helper: Converts an audio Blob to a base64 string for speech processing
  * @param {Blob} blob 
  * @returns {Promise<string>}
  */
@@ -66,32 +35,18 @@ export async function blobToBase64(blob) {
 }
 
 /**
- * Gets initialized GoogleGenAI instance loaded strictly from environment variable
- */
-function getAIInstance() {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error(
-      'Gemini API key missing. Please ensure VITE_GEMINI_API_KEY is configured in your .env file.'
-    );
-  }
-  return new GoogleGenAI({ apiKey });
-}
-
-/**
- * Transcribes an audio blob into text using Gemini 2.5 Flash
+ * Transcribes an audio blob into text using Gemini
  * 
- * @param {Blob} audioBlob - Recorded audio Blob from MediaRecorder
- * @param {string} [model='gemini-2.5-flash'] - Gemini model
+ * @param {Blob} audioBlob - Audio Blob recorded via MediaRecorder
  * @returns {Promise<string>} Word-for-word audio transcript
  */
-export async function transcribeAudio(audioBlob, model = 'gemini-2.5-flash') {
+export async function transcribeAudio(audioBlob) {
   const ai = getAIInstance();
   const base64Audio = await blobToBase64(audioBlob);
   const mimeType = audioBlob.type || 'audio/webm';
 
   const response = await ai.models.generateContent({
-    model,
+    model: 'gemini-2.5-flash',
     contents: [
       {
         role: 'user',
@@ -120,65 +75,65 @@ export async function transcribeAudio(audioBlob, model = 'gemini-2.5-flash') {
 
 /**
  * Analyzes the user's interview answer transcript against the technical interview question
- * using Gemini API with structured JSON schema enforcement.
+ * using the Gemini Interactions API (ai.interactions.create) with the gemini-3.7-flash model.
  * 
- * @param {string} question - The interview question asked
+ * Strict JSON schema output:
+ * - technicalScore (0-100)
+ * - clarityScore (0-100)
+ * - strengths (array of strings)
+ * - improvements (array of strings)
+ * - exampleAnswer (string)
+ * 
  * @param {string} transcript - The candidate's spoken or written answer transcript
- * @param {string} [model='gemini-2.5-flash'] - Gemini model
- * @returns {Promise<{technicalScore: number, clarityScore: number, strengths: string[], improvements: string[], exampleAnswer: string}>}
+ * @param {string} question - The technical interview question asked
+ * @returns {Promise<{technicalScore: number, clarityScore: number, strengths: string[], improvements: string[], exampleAnswer: string}>} Parsed evaluation object
  */
-export async function analyzeInterviewAnswer(question, transcript, model = 'gemini-2.5-flash') {
+export async function analyzeInterview(transcript, question) {
   const ai = getAIInstance();
 
-  const promptText = `You are a Principal Software Engineer and expert technical interviewer conducting a live Socratic evaluation.
+  const prompt = `You are a Principal Software Engineer and expert technical interviewer conducting a live Socratic evaluation.
 
-Analyze the candidate's answer for the following technical question:
+Evaluate the candidate's interview response transcript against the question provided below.
 
 ---
 TECHNICAL QUESTION:
 "${question}"
 
-CANDIDATE ANSWER / TRANSCRIPT:
+CANDIDATE TRANSCRIPT:
 "${transcript || '(Candidate provided minimal or no answer)'}"
 ---
 
-Evaluate the candidate rigorously and return a JSON object with:
-- "technicalScore": A number from 0 to 100 based on technical accuracy, edge cases, and correctness.
-- "clarityScore": A number from 0 to 100 based on structure, conciseness, and articulation.
-- "strengths": An array of specific strings highlighting positive points and correct insights.
-- "improvements": An array of specific strings highlighting missing concepts, misconceptions, or areas for growth.
-- "exampleAnswer": An exemplary, comprehensive answer showcasing how to answer this question at an elite senior level.`;
+You MUST respond strictly with a valid JSON object matching this exact schema:
+{
+  "technicalScore": <number between 0 and 100 evaluating technical accuracy, correctness, and algorithmic depth>,
+  "clarityScore": <number between 0 and 100 evaluating articulation, communication structure, and conciseness>,
+  "strengths": [<array of specific strings highlighting positive points and correct technical insights>],
+  "improvements": [<array of specific strings highlighting missing keywords, edge cases, or areas for growth>],
+  "exampleAnswer": "<a comprehensive, exemplary model answer demonstrating how to answer this question at an elite senior level>"
+}
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          {
-            text: promptText
-          }
-        ]
-      }
-    ],
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: analysisResponseSchema
-    }
+Output ONLY the raw JSON object, without any markdown formatting, markdown code fences, preambles, or commentary.`;
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-3.7-flash',
+    input: prompt
   });
 
-  const text = response.text;
-  if (!text) {
-    throw new Error('Gemini API did not return analysis text.');
+  const outputText = interaction.output_text;
+  if (!outputText) {
+    throw new Error('Gemini Interactions API returned an empty response.');
   }
 
   try {
-    return JSON.parse(text);
+    const cleanedText = outputText.replace(/```json/g, '').replace(/```/g, '').trim();
+    const parsed = JSON.parse(cleanedText);
+    return parsed;
   } catch (err) {
-    const cleaned = text.replace(/```json/g, '').replace(/```/g, '').trim();
-    return JSON.parse(cleaned);
+    console.error('Failed to parse interaction.output_text JSON:', outputText, err);
+    throw new Error('Failed to parse Gemini evaluation output as JSON: ' + err.message);
   }
 }
 
-// Backward compatibility alias
-export const evaluateAnswer = analyzeInterviewAnswer;
+// Backward compatibility aliases
+export const analyzeInterviewAnswer = (q, t) => analyzeInterview(t, q);
+export const evaluateAnswer = (q, t) => analyzeInterview(t, q);

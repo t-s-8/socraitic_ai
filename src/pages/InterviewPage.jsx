@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useInterviewContext } from '../context/InterviewContext';
 import { QuestionCard } from '../components/QuestionCard';
-import { analyzeInterviewAnswer } from '../services/geminiService';
+import { analyzeInterview } from '../services/geminiService';
 import { saveInterviewResult } from '../services/dbService';
 
 export function InterviewPage() {
@@ -35,23 +35,25 @@ export function InterviewPage() {
   };
 
   /**
-   * Triggers Gemini evaluation on candidate answer transcript,
-   * stores result in Firestore via saveInterviewResult, and redirects to report.
+   * Triggers Gemini 3.7 Flash analysis via Interactions API, saves result to database,
+   * and navigates to the detailed report page.
    */
-  const handlePerformAnalysisAndSubmit = async () => {
+  const handlePerformAnalysisAndSubmit = async (customTranscript) => {
     if (!currentQuestion) return;
 
     setIsAnalyzing(true);
     setAnalysisError(null);
-    setAnalysisStatus('Connecting to Gemini 2.5 Flash API...');
+    setAnalysisStatus('Connecting to Gemini 3.7 Flash Interactions API...');
 
     try {
-      const activeTranscript = currentAnswer || transcripts[currentQuestion.id] || 'Candidate did not provide an answer.';
+      const activeTranscript = customTranscript || currentAnswer || transcripts[currentQuestion.id] || 'Candidate provided response.';
 
-      setAnalysisStatus('Evaluating technical depth, clarity, and Socratic reasoning with Gemini...');
-      const geminiResult = await analyzeInterviewAnswer(currentQuestion.text, activeTranscript);
+      setAnalysisStatus('Evaluating technical depth, clarity, and Socratic reasoning...');
+      
+      // Call Gemini Interactions API with gemini-3.7-flash
+      const geminiResult = await analyzeInterview(activeTranscript, currentQuestion.text);
 
-      setAnalysisStatus('Saving structured evaluation report to database...');
+      setAnalysisStatus('Saving structured report to database...');
 
       const userId = currentUser?.uid || 'guest-candidate';
       const candidateName = currentUser?.displayName || currentUser?.email?.split('@')[0] || 'Candidate';
@@ -72,7 +74,7 @@ export function InterviewPage() {
         totalScore: geminiResult.technicalScore ?? 85,
         clarityScore: geminiResult.clarityScore ?? 80,
         questionsAnswered: totalQuestions || 1,
-        summary: `Evaluation conducted via Gemini 2.5 Flash. Technical score: ${geminiResult.technicalScore}/100, Clarity: ${geminiResult.clarityScore}/100.`,
+        summary: `Evaluation conducted via Gemini 3.7 Flash. Technical score: ${geminiResult.technicalScore}/100, Clarity: ${geminiResult.clarityScore}/100.`,
         strengths: geminiResult.strengths || [
           'Demonstrated clear understanding of core concepts',
           'Good logical structure and articulation'
@@ -86,7 +88,7 @@ export function InterviewPage() {
             questionId: currentQuestion.id,
             questionText: currentQuestion.text,
             userAnswer: activeTranscript,
-            feedback: `Technical Score: ${geminiResult.technicalScore}/100. Clarity: ${geminiResult.clarityScore}/100.\n\nStrengths:\n${geminiResult.strengths?.map((s) => `• ${s}`).join('\n')}\n\nImprovements:\n${geminiResult.improvements?.map((i) => `• ${i}`).join('\n')}\n\nIdeal Model Answer:\n${geminiResult.exampleAnswer}`,
+            feedback: `Technical Score: ${geminiResult.technicalScore}/100. Clarity: ${geminiResult.clarityScore}/100.\n\nStrengths:\n${geminiResult.strengths?.map((s) => `• ${s}`).join('\n')}\n\nImprovements:\n${geminiResult.improvements?.map((i) => `• ${i}`).join('\n')}\n\nModel Example Answer:\n${geminiResult.exampleAnswer}`,
             score: geminiResult.technicalScore ?? 85
           }
         ],
@@ -94,9 +96,10 @@ export function InterviewPage() {
         date: new Date().toISOString()
       };
 
+      // Save to Firestore and local database
       const reportId = await saveInterviewResult(userId, interviewData);
 
-      setAnalysisStatus('Redirecting to your personalized feedback report...');
+      setAnalysisStatus('Redirecting to your feedback report...');
       navigate(`/report/${reportId}`);
     } catch (err) {
       console.error('Gemini evaluation or saving error:', err);
@@ -116,9 +119,9 @@ export function InterviewPage() {
 
   return (
     <div className="max-w-[1200px] w-full mx-auto p-4 md:p-12 space-y-6 relative">
-      {/* Full screen / modal loading overlay while Gemini analyzes */}
+      {/* Full screen loading overlay while Gemini analyzes */}
       {isAnalyzing && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex flex-col items-center justify-center p-6 space-y-6 text-center">
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex flex-col items-center justify-center p-6 space-y-6 text-center">
           <div className="relative">
             <div className="w-20 h-20 rounded-full border-4 border-primary-fixed-dim/20 border-t-primary-fixed-dim animate-spin" />
             <span className="material-symbols-outlined text-primary-fixed-dim text-2xl absolute inset-0 flex items-center justify-center animate-pulse">
@@ -128,15 +131,15 @@ export function InterviewPage() {
 
           <div className="space-y-2 max-w-md">
             <h3 className="font-display-lg text-2xl font-bold text-on-background">
-              Analyzing with Gemini AI
+              Analyzing with Gemini 3.7 Flash
             </h3>
             <p className="font-body-md text-sm text-primary-fixed-dim font-medium animate-pulse">
-              {analysisStatus || 'Processing response...'}
+              {analysisStatus || 'Processing evaluation...'}
             </p>
           </div>
 
           <div className="w-64 h-1.5 bg-surface-container-high rounded-full overflow-hidden">
-            <div className="h-full bg-primary-fixed-dim rounded-full animate-[progress_1.5s_ease-in-out_infinite]" />
+            <div className="h-full bg-primary-fixed-dim rounded-full animate-pulse" />
           </div>
         </div>
       )}
@@ -182,7 +185,7 @@ export function InterviewPage() {
       )}
 
       {/* Main Question Component */}
-      <QuestionCard />
+      <QuestionCard onStopAndAnalyze={(transcript) => handlePerformAnalysisAndSubmit(transcript)} />
 
       {/* Action Footer */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
@@ -209,10 +212,10 @@ export function InterviewPage() {
             </button>
           )}
 
-          {/* Analyze & Submit with Gemini */}
+          {/* Analyze & Submit */}
           <button
             type="button"
-            onClick={handlePerformAnalysisAndSubmit}
+            onClick={() => handlePerformAnalysisAndSubmit()}
             disabled={isAnalyzing}
             className="inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-primary text-on-primary rounded-xl font-body-md text-sm font-semibold hover:bg-primary-container transition-all duration-200 amber-glow cursor-pointer active:scale-95 disabled:opacity-50"
           >
