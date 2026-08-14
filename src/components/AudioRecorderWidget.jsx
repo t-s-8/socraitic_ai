@@ -1,8 +1,15 @@
 import React, { useState } from 'react';
 import { useAudioRecorder } from '../hooks/useAudioRecorder';
+import { useInterviewContext } from '../context/InterviewContext';
 import { transcribeAudio } from '../services/geminiService';
 
-export function AudioRecorderWidget({ onTranscriptReceived }) {
+export function AudioRecorderWidget({ onTranscriptReceived, onRecordingComplete }) {
+  const {
+    currentQuestion,
+    appendAnswer,
+    setTranscript
+  } = useInterviewContext();
+
   const {
     isRecording,
     recordingTime,
@@ -14,7 +21,6 @@ export function AudioRecorderWidget({ onTranscriptReceived }) {
     clearAudio
   } = useAudioRecorder();
 
-  const [apiKey, setApiKey] = useState('');
   const [transcribing, setTranscribing] = useState(false);
   const [transcriptionResult, setTranscriptionResult] = useState('');
   const [transcribeError, setTranscribeError] = useState('');
@@ -25,20 +31,35 @@ export function AudioRecorderWidget({ onTranscriptReceived }) {
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  const handleTranscribe = async () => {
-    if (!audioBlob) return;
+  const handleStopRecording = () => {
+    stopRecording();
+  };
+
+  const handleTranscribe = async (blobToTranscribe) => {
+    const targetBlob = blobToTranscribe || audioBlob;
+    if (!targetBlob) return;
     setTranscribing(true);
     setTranscribeError('');
     setTranscriptionResult('');
 
     try {
-      const text = await transcribeAudio(audioBlob, apiKey || undefined);
+      const text = await transcribeAudio(targetBlob);
       setTranscriptionResult(text);
+
+      if (currentQuestion) {
+        setTranscript(currentQuestion.id, text);
+        appendAnswer(text);
+      }
+
       if (onTranscriptReceived) {
         onTranscriptReceived(text);
       }
+
+      if (onRecordingComplete) {
+        onRecordingComplete({ blob: targetBlob, text });
+      }
     } catch (err) {
-      console.error('Transcription failed:', err);
+      console.error('Transcription error:', err);
       setTranscribeError(err.message || 'Failed to transcribe audio with Gemini API.');
     } finally {
       setTranscribing(false);
@@ -51,23 +72,30 @@ export function AudioRecorderWidget({ onTranscriptReceived }) {
         <div className="flex items-center gap-2 text-primary-fixed-dim">
           <span className="material-symbols-outlined">mic</span>
           <h3 className="font-headline-md text-base font-bold text-on-background">
-            Audio Answer Recorder (Gemini Voice-to-Text)
+            Audio Voice Answer (Gemini 2.5 Flash Speech-to-Text)
           </h3>
         </div>
 
         {isRecording && (
           <div className="flex items-center gap-2 bg-error-container/60 border border-error/50 px-3 py-1 rounded-full animate-pulse">
             <span className="w-2 h-2 rounded-full bg-error" />
-            <span className="font-label-sm text-xs text-on-error-container font-mono">
+            <span className="font-label-sm text-xs text-on-error-container font-mono font-bold">
               REC {formatTime(recordingTime)}
             </span>
           </div>
         )}
       </div>
 
+      {/* Error state display */}
       {error && (
-        <div className="p-3 bg-error-container/30 border border-error/40 rounded-lg text-xs text-on-error-container">
-          {error}
+        <div className="p-4 bg-error-container/40 border border-error/50 rounded-xl text-xs text-on-error-container flex items-start gap-2.5">
+          <span className="material-symbols-outlined text-base text-error shrink-0 mt-0.5">
+            mic_off
+          </span>
+          <div className="space-y-1">
+            <p className="font-semibold text-error">Microphone Issue</p>
+            <p className="leading-relaxed">{error}</p>
+          </div>
         </div>
       )}
 
@@ -77,16 +105,16 @@ export function AudioRecorderWidget({ onTranscriptReceived }) {
           <button
             type="button"
             onClick={startRecording}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-on-primary font-medium text-sm rounded-lg hover:bg-primary-container transition-all cursor-pointer amber-glow"
+            className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-on-primary font-medium text-sm rounded-lg hover:bg-primary-container transition-all cursor-pointer amber-glow active:scale-[0.98]"
           >
             <span className="material-symbols-outlined text-base">mic</span>
-            <span>{audioBlob ? 'Re-record Audio' : 'Start Recording'}</span>
+            <span>{audioBlob ? 'Re-record Answer' : 'Start Voice Recording'}</span>
           </button>
         ) : (
           <button
             type="button"
-            onClick={stopRecording}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-error text-on-error font-medium text-sm rounded-lg hover:opacity-90 transition-all cursor-pointer"
+            onClick={handleStopRecording}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-error text-on-error font-medium text-sm rounded-lg hover:opacity-90 transition-all cursor-pointer active:scale-[0.98]"
           >
             <span className="material-symbols-outlined text-base">stop</span>
             <span>Stop Recording ({formatTime(recordingTime)})</span>
@@ -99,7 +127,7 @@ export function AudioRecorderWidget({ onTranscriptReceived }) {
             <button
               type="button"
               onClick={clearAudio}
-              className="text-xs text-on-surface-variant hover:text-on-surface p-2"
+              className="text-xs text-on-surface-variant hover:text-on-surface p-2 cursor-pointer transition-colors"
             >
               Clear
             </button>
@@ -107,32 +135,28 @@ export function AudioRecorderWidget({ onTranscriptReceived }) {
         )}
       </div>
 
-      {/* Transcribe Section */}
+      {/* Transcribe & Process Section */}
       {audioBlob && !isRecording && (
         <div className="pt-3 border-t border-white/10 space-y-3">
-          <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
-            <input
-              type="password"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder="Enter Gemini API Key (optional if VITE_GEMINI_API_KEY is set)"
-              className="flex-1 bg-surface-container-lowest border border-white/10 rounded-lg px-3 py-2 text-xs text-on-background placeholder:text-on-surface-variant/50 focus:outline-none focus:ring-1 focus:ring-primary-fixed-dim"
-            />
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs text-on-surface-variant">
+              Audio recorded ({formatTime(recordingTime || 5)}). Ready to convert into text and analyze.
+            </p>
             <button
               type="button"
-              onClick={handleTranscribe}
+              onClick={() => handleTranscribe(audioBlob)}
               disabled={transcribing}
               className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-secondary-container text-primary-fixed-dim font-medium text-xs rounded-lg hover:bg-surface-variant border border-primary-fixed-dim/30 transition-all cursor-pointer disabled:opacity-50"
             >
               {transcribing ? (
                 <>
                   <div className="w-3.5 h-3.5 border-2 border-primary-fixed-dim border-t-transparent rounded-full animate-spin" />
-                  <span>Transcribing...</span>
+                  <span>Transcribing with Gemini...</span>
                 </>
               ) : (
                 <>
                   <span className="material-symbols-outlined text-sm">auto_awesome</span>
-                  <span>Transcribe with Gemini</span>
+                  <span>Transcribe Spoken Speech</span>
                 </>
               )}
             </button>
@@ -145,9 +169,9 @@ export function AudioRecorderWidget({ onTranscriptReceived }) {
           )}
 
           {transcriptionResult && (
-            <div className="bg-surface-container-lowest p-3 rounded-lg border border-white/10 space-y-1">
+            <div className="bg-surface-container-lowest p-3.5 rounded-lg border border-white/10 space-y-1">
               <span className="font-label-sm text-[10px] uppercase text-primary-fixed-dim tracking-wider font-bold block">
-                Transcribed Text:
+                Transcribed Audio Text:
               </span>
               <p className="text-xs text-on-background font-body-md leading-relaxed">
                 "{transcriptionResult}"

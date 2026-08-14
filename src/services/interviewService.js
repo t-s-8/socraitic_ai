@@ -1,6 +1,7 @@
 /**
- * Mock Interview & Socratic Service
+ * Mock Interview & Socratic Service with Firestore persistence bridge
  */
+import { getInterviewById as getDbInterviewById } from './dbService';
 
 const MOCK_QUESTIONS = [
   {
@@ -42,7 +43,7 @@ const MOCK_REPORTS = {
   '123': {
     id: '123',
     candidateName: 'Alex Morgan',
-    role: 'Senior Frontend Engineer',
+    role: 'Senior Frontend Architecture & React Internals',
     timestamp: new Date().toISOString(),
     totalScore: 92,
     questionsAnswered: 3,
@@ -85,18 +86,32 @@ const MOCK_REPORTS = {
  * Fetch all available interview questions
  */
 export async function getQuestions() {
-  // Simulate API delay
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await new Promise((resolve) => setTimeout(resolve, 200));
   return MOCK_QUESTIONS;
 }
 
 /**
- * Fetch report by ID
+ * Fetch report by ID from DB or fallback mock
  * @param {string} reportId 
  */
 export async function getReportById(reportId) {
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  return MOCK_REPORTS[reportId] || {
+  // First check database / local store
+  try {
+    const dbRecord = await getDbInterviewById(reportId);
+    if (dbRecord) {
+      return dbRecord;
+    }
+  } catch (err) {
+    console.warn('Error reading from db in getReportById:', err);
+  }
+
+  // Check mock store
+  if (MOCK_REPORTS[reportId]) {
+    return MOCK_REPORTS[reportId];
+  }
+
+  // Generic fallback report
+  return {
     id: reportId,
     candidateName: 'Guest Candidate',
     role: 'Software Developer',
@@ -109,7 +124,7 @@ export async function getReportById(reportId) {
     detailedFeedback: MOCK_QUESTIONS.map((q, idx) => ({
       questionId: q.id,
       questionText: q.text,
-      userAnswer: 'Candidate provided a detailed explanation addressing core constraints.',
+      userAnswer: 'Candidate provided a structured explanation addressing core constraints.',
       feedback: 'Solid foundational knowledge demonstrated.',
       score: 85 + idx * 4
     }))
@@ -117,11 +132,11 @@ export async function getReportById(reportId) {
 }
 
 /**
- * Submit interview responses and generate report
+ * Submit interview responses and generate report ID
  * @param {Array<{questionId: string, answer: string}>} responses 
  */
 export async function submitInterview(responses) {
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await new Promise((resolve) => setTimeout(resolve, 300));
   const newReportId = 'rep-' + Math.floor(1000 + Math.random() * 9000);
   return {
     reportId: newReportId,
