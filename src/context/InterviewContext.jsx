@@ -1,40 +1,26 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { getQuestions } from '../services/interviewService';
-import { saveInterviewResult } from '../services/dbService';
+import { generateQuestions, analyzeInterview } from '../services/geminiService';
+import { saveSessionHistory } from '../services/dbService';
 
 const InterviewContext = createContext(null);
 
 export function InterviewProvider({ children }) {
+  const [topic, setTopic] = useState('DSA');
+  const [difficulty, setDifficulty] = useState('medium');
   const [questions, setQuestions] = useState([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState({});
   const [transcripts, setTranscripts] = useState({});
   const [revealedHints, setRevealedHints] = useState({});
-  const [aiFeedbacks, setAiFeedbacks] = useState({});
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [sessionEvaluations, setSessionEvaluations] = useState([]);
+  const [latestEvaluation, setLatestEvaluation] = useState(null);
+
+  const [isLoadingQuestion, setIsLoadingQuestion] = useState(false);
+  const [isEvaluating, setIsEvaluating] = useState(false);
   const [error, setError] = useState(null);
   const [timer, setTimer] = useState(0);
 
-  // Load questions on initial mount
-  const loadQuestions = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      setError(null);
-      const data = await getQuestions();
-      setQuestions(data);
-      setIsLoading(false);
-    } catch (err) {
-      setError(err.message || 'Failed to load interview questions');
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadQuestions();
-  }, [loadQuestions]);
-
-  // Session elapsed timer
+  // Timer interval
   useEffect(() => {
     const interval = setInterval(() => {
       setTimer((prev) => prev + 1);
@@ -46,7 +32,87 @@ export function InterviewProvider({ children }) {
   const currentAnswer = currentQuestion ? answers[currentQuestion.id] || '' : '';
   const currentTranscript = currentQuestion ? transcripts[currentQuestion.id] || '' : '';
   const revealedHintCount = currentQuestion ? revealedHints[currentQuestion.id] || 0 : 0;
-  const currentAiFeedback = currentQuestion ? aiFeedbacks[currentQuestion.id] || null : null;
+
+  /**
+   * Helper: Generates a structured question object from Gemini AI
+   */
+  const fetchNewQuestion = useCallback(async (targetTopic, targetDifficulty, existingQuestions) => {
+    const prevList = existingQuestions.map((q) => q.text);
+    const result = await generateQuestions(targetTopic, targetDifficulty, prevList);
+
+    const newQ = {
+      id: `gen-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      text: result.question,
+      topic: targetTopic,
+      difficulty: targetDifficulty,
+      hints: result.expectedTopics.map((item) => `Key concept: ${item}`),
+      expectedTopics: result.expectedTopics
+    };
+
+    return newQ;
+  }, []);
+
+  /**
+   * Initializes or loads the first question for a selected topic
+   */
+  const initializeTopic = useCallback(async (newTopic = 'DSA', newDifficulty = 'medium') => {
+    setIsLoadingQuestion(true);
+    setError(null);
+    setTopic(newTopic);
+    setDifficulty(newDifficulty);
+    setQuestions([]);
+    setCurrentIndex(0);
+    setAnswers({});
+    setTranscripts({});
+    setRevealedHints({});
+    setSessionEvaluations([]);
+    setLatestEvaluation(null);
+    setTimer(0);
+
+    try {
+      const firstQ = await fetchNewQuestion(newTopic, newDifficulty, []);
+      setQuestions([firstQ]);
+      setCurrentIndex(0);
+    } catch (err) {
+      console.error('Failed to generate initial question from Gemini:', err);
+      // Fallback question if offline/network error
+      const fallbackQ = {
+        id: `fallback-${Date.now()}`,
+        text: `Explain the fundamental architecture, key operations, and algorithmic time complexity of core data structures used in ${newTopic}.`,
+        topic: newTopic,
+        difficulty: newDifficulty,
+        hints: [
+          'Detail the primary time and space complexity tradeoffs.',
+          'Explain practical real-world production use cases.'
+        ],
+        expectedTopics: ['Time Complexity', 'Space Complexity', 'Production Use Cases']
+      };
+      setQuestions([fallbackQ]);
+      setCurrentIndex(0);
+    } finally {
+      setIsLoadingQuestion(false);
+    }
+  }, [fetchNewQuestion]);
+
+  /**
+   * Generates and appends a new question to the session, advancing the index
+   */
+  const generateNextQuestion = useCallback(async () => {
+    setIsLoadingQuestion(true);
+    setError(null);
+    setLatestEvaluation(null);
+
+    try {
+      const nextQ = await fetchNewQuestion(topic, difficulty, questions);
+      setQuestions((prev) => [...prev, nextQ]);
+      setCurrentIndex((prev) => prev + 1);
+    } catch (err) {
+      console.error('Failed to generate next question:', err);
+      setError('Could not generate new question. Please try again.');
+    } finally {
+      setIsLoadingQuestion(false);
+    }
+  }, [difficulty, fetchNewQuestion, questions, topic]);
 
   const handleAnswerChange = useCallback((text) => {
     if (!currentQuestion) return;
@@ -75,136 +141,132 @@ export function InterviewProvider({ children }) {
     }));
   }, []);
 
-  const setAiFeedback = useCallback((questionId, feedback) => {
-    setAiFeedbacks((prev) => ({
-      ...prev,
-      [questionId]: feedback
-    }));
-  }, []);
-
   const revealNextHint = useCallback(() => {
     if (!currentQuestion) return;
     const currentQuestionId = currentQuestion.id;
     setRevealedHints((prev) => {
       const count = prev[currentQuestionId] || 0;
-      if (count < currentQuestion.hints.length) {
+      if (count < (currentQuestion.hints?.length || 0)) {
         return { ...prev, [currentQuestionId]: count + 1 };
       }
       return prev;
     });
   }, [currentQuestion]);
 
-  const nextQuestion = useCallback(() => {
-    if (currentIndex < questions.length - 1) {
-      setCurrentIndex((prev) => prev + 1);
-    }
-  }, [currentIndex, questions.length]);
+  /**
+   * Evaluates the current answer using Gemini Interactions API and pushes to session state
+   */
+  const evaluateAnswer = useCallback(async (customTranscript) => {
+    if (!currentQuestion) return null;
 
-  const prevQuestion = useCallback(() => {
-    if (currentIndex > 0) {
-      setCurrentIndex((prev) => prev - 1);
-    }
-  }, [currentIndex]);
+    setIsEvaluating(true);
+    setError(null);
 
-  const goToQuestion = useCallback((index) => {
-    if (index >= 0 && index < questions.length) {
-      setCurrentIndex(index);
-    }
-  }, [questions.length]);
+    const activeTranscript =
+      customTranscript ||
+      currentAnswer ||
+      transcripts[currentQuestion.id] ||
+      'Candidate provided response.';
 
-  const finishSession = useCallback(async (userId = 'guest-candidate', candidateName = 'Candidate') => {
-    setIsSubmitting(true);
     try {
-      // Build detailed feedback breakdown
-      const detailedFeedback = questions.map((q, idx) => {
-        const userAnswer = answers[q.id] || '(No response recorded)';
-        const feedbackObj = aiFeedbacks[q.id];
-        const score = feedbackObj?.technicalScore || Math.floor(82 + (idx % 3) * 6);
-        const feedbackText = feedbackObj?.detailedFeedback ||
-          'Comprehensive response demonstrating strong reasoning and accurate conceptual explanation.';
+      const evaluationResult = await analyzeInterview(activeTranscript, currentQuestion.text);
 
-        return {
-          questionId: q.id,
-          questionText: q.text,
-          userAnswer,
-          feedback: feedbackText,
-          score
-        };
-      });
-
-      const calculatedScore = Math.round(
-        detailedFeedback.reduce((acc, curr) => acc + curr.score, 0) / (detailedFeedback.length || 1)
-      );
-
-      const interviewData = {
-        candidateName,
-        role: 'Senior Staff Software Engineer - Technical Screen',
-        questionsAsked: questions,
-        answers,
-        transcripts,
-        overallScore: calculatedScore,
-        totalScore: calculatedScore,
-        questionsAnswered: questions.length,
-        summary: `Strong technical performance across ${questions.length} Socratic question modules. Candidate exhibited clear architectural problem-solving and structured thought progression.`,
-        strengths: [
-          'Effective communication of architectural boundaries and concurrency',
-          'Good utilization of Socratic guidance hints'
-        ],
-        areasForGrowth: [
-          'Continue refining concise code examples for edge cases'
-        ],
-        detailedFeedback,
-        timer,
-        date: new Date().toISOString()
+      const evalRecord = {
+        questionId: currentQuestion.id,
+        questionText: currentQuestion.text,
+        userAnswer: activeTranscript,
+        score: evaluationResult.technicalScore ?? 85,
+        technicalScore: evaluationResult.technicalScore ?? 85,
+        clarityScore: evaluationResult.clarityScore ?? 80,
+        strengths: evaluationResult.strengths || [],
+        improvements: evaluationResult.improvements || [],
+        exampleAnswer: evaluationResult.exampleAnswer || '',
+        feedback: `Technical Score: ${evaluationResult.technicalScore}/100. Clarity: ${evaluationResult.clarityScore}/100.\n\nStrengths:\n${evaluationResult.strengths?.map((s) => `• ${s}`).join('\n')}\n\nImprovements:\n${evaluationResult.improvements?.map((i) => `• ${i}`).join('\n')}\n\nModel Answer:\n${evaluationResult.exampleAnswer}`
       };
 
-      const savedReportId = await saveInterviewResult(userId, interviewData);
-      setIsSubmitting(false);
-      return savedReportId;
-    } catch (err) {
-      setIsSubmitting(false);
-      throw err;
-    }
-  }, [questions, answers, transcripts, aiFeedbacks, timer]);
+      setSessionEvaluations((prev) => {
+        const filtered = prev.filter((item) => item.questionId !== currentQuestion.id);
+        return [...filtered, evalRecord];
+      });
 
-  const resetSession = useCallback(() => {
-    setAnswers({});
-    setTranscripts({});
-    setRevealedHints({});
-    setAiFeedbacks({});
-    setCurrentIndex(0);
-    setTimer(0);
-    loadQuestions();
-  }, [loadQuestions]);
+      setLatestEvaluation(evalRecord);
+      return evalRecord;
+    } catch (err) {
+      console.error('Answer evaluation error:', err);
+      setError(err.message || 'Failed to evaluate answer.');
+      throw err;
+    } finally {
+      setIsEvaluating(false);
+    }
+  }, [currentAnswer, currentQuestion, transcripts]);
+
+  /**
+   * Concludes the session, aggregates scores, saves to Firestore / dbService, and returns reportId
+   */
+  const endSession = useCallback(async (userId = 'guest-candidate', candidateName = 'Candidate') => {
+    const totalAnswered = sessionEvaluations.length > 0 ? sessionEvaluations.length : 1;
+    const avgScore = sessionEvaluations.length > 0
+      ? Math.round(sessionEvaluations.reduce((sum, item) => sum + item.score, 0) / totalAnswered)
+      : 85;
+    const avgClarity = sessionEvaluations.length > 0
+      ? Math.round(sessionEvaluations.reduce((sum, item) => sum + (item.clarityScore || 80), 0) / totalAnswered)
+      : 80;
+
+    const allStrengths = sessionEvaluations.flatMap((item) => item.strengths || []);
+    const allImprovements = sessionEvaluations.flatMap((item) => item.improvements || []);
+    const lastModelAnswer = sessionEvaluations[sessionEvaluations.length - 1]?.exampleAnswer || '';
+
+    const sessionPayload = {
+      candidateName,
+      role: `${topic} Socratic Technical Evaluation`,
+      topic,
+      questionsAsked: questions,
+      answers,
+      transcripts,
+      overallScore: avgScore,
+      totalScore: avgScore,
+      clarityScore: avgClarity,
+      questionsAnswered: totalAnswered,
+      summary: `Completed ${totalAnswered} Socratic question(s) in ${topic}. Aggregate Technical Score: ${avgScore}/100, Clarity: ${avgClarity}/100.`,
+      strengths: allStrengths.length > 0 ? allStrengths.slice(0, 4) : ['Clear problem decomposition', 'Good baseline understanding'],
+      areasForGrowth: allImprovements.length > 0 ? allImprovements.slice(0, 4) : ['Incorporate more concrete algorithmic proofs and code syntax'],
+      improvedAnswerExample: lastModelAnswer,
+      detailedFeedback: sessionEvaluations,
+      timer,
+      date: new Date().toISOString()
+    };
+
+    const reportId = await saveSessionHistory(userId, sessionPayload);
+    return reportId;
+  }, [answers, questions, sessionEvaluations, timer, topic, transcripts]);
 
   const value = {
+    topic,
+    difficulty,
     questions,
     currentIndex,
     currentQuestion,
-    answers,
     currentAnswer,
-    transcripts,
     currentTranscript,
-    revealedHints,
     revealedHintCount,
-    aiFeedbacks,
-    currentAiFeedback,
-    isLoading,
-    isSubmitting,
+    sessionEvaluations,
+    latestEvaluation,
+    isLoadingQuestion,
+    isEvaluating,
     error,
     timer,
     totalQuestions: questions.length,
-    isLastQuestion: questions.length > 0 && currentIndex === questions.length - 1,
+    initializeTopic,
+    generateNextQuestion,
     handleAnswerChange,
     appendAnswer,
     setTranscript,
-    setAiFeedback,
     revealNextHint,
-    nextQuestion,
-    prevQuestion,
-    goToQuestion,
-    finishSession,
-    resetSession
+    evaluateAnswer,
+    endSession,
+    // Aliases
+    loadQuestions: initializeTopic,
+    resetSession: initializeTopic
   };
 
   return (

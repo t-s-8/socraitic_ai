@@ -1,32 +1,45 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useInterviewContext } from '../context/InterviewContext';
 import { QuestionCard } from '../components/QuestionCard';
-import { analyzeInterview } from '../services/geminiService';
-import { saveInterviewResult } from '../services/dbService';
 
 export function InterviewPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
   const { currentUser } = useAuth();
+
+  const selectedTopic = searchParams.get('category') || location.state?.category || 'DSA';
+
   const {
-    questions,
-    currentIndex,
+    topic,
     currentQuestion,
     currentAnswer,
-    answers,
-    transcripts,
-    totalQuestions,
-    isLoading: isQuestionsLoading,
+    sessionEvaluations,
+    latestEvaluation,
+    isLoadingQuestion,
+    isEvaluating,
+    error: contextError,
     timer,
-    nextQuestion,
-    prevQuestion,
-    isLastQuestion
+    initializeTopic,
+    generateNextQuestion,
+    evaluateAnswer,
+    endSession
   } = useInterviewContext();
 
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [analysisStatus, setAnalysisStatus] = useState('');
-  const [analysisError, setAnalysisError] = useState(null);
+  const [isEnding, setIsEnding] = useState(false);
+  const [localStatus, setLocalStatus] = useState('');
+  const [localError, setLocalError] = useState(null);
+
+  // Initialize selected topic and generate first question on mount or topic change
+  useEffect(() => {
+    if (selectedTopic && selectedTopic !== topic) {
+      initializeTopic(selectedTopic, 'medium');
+    } else if (!currentQuestion && !isLoadingQuestion) {
+      initializeTopic(selectedTopic || 'DSA', 'medium');
+    }
+  }, [selectedTopic, topic, initializeTopic, currentQuestion, isLoadingQuestion]);
 
   const formatTimer = (seconds) => {
     const mins = Math.floor(seconds / 60);
@@ -35,92 +48,71 @@ export function InterviewPage() {
   };
 
   /**
-   * Triggers Gemini 3.7 Flash analysis via Interactions API, saves result to database,
-   * and navigates to the detailed report page.
+   * Evaluates the current answer using Gemini Interactions API
    */
-  const handlePerformAnalysisAndSubmit = async (customTranscript) => {
-    if (!currentQuestion) return;
+  const handleEvaluateCurrentAnswer = async (customTranscript) => {
+    setLocalError(null);
+    setLocalStatus('Evaluating your answer with Gemini 3.7 Flash...');
+    try {
+      await evaluateAnswer(customTranscript);
+      setLocalStatus('');
+    } catch (err) {
+      setLocalError(err.message || 'Evaluation failed. Please try again.');
+      setLocalStatus('');
+    }
+  };
 
-    setIsAnalyzing(true);
-    setAnalysisError(null);
-    setAnalysisStatus('Connecting to Gemini 3.7 Flash Interactions API...');
+  /**
+   * Generates the next question using Gemini AI
+   */
+  const handleNextQuestion = async () => {
+    setLocalError(null);
+    setLocalStatus('Generating new question with Gemini AI...');
+    try {
+      await generateNextQuestion();
+      setLocalStatus('');
+    } catch (err) {
+      setLocalError(err.message || 'Failed to generate next question.');
+      setLocalStatus('');
+    }
+  };
+
+  /**
+   * Ends session, saves to database via saveSessionHistory, and redirects to ReportPage
+   */
+  const handleEndSession = async () => {
+    setIsEnding(true);
+    setLocalError(null);
+    setLocalStatus('Saving session results and generating final report...');
 
     try {
-      const activeTranscript = customTranscript || currentAnswer || transcripts[currentQuestion.id] || 'Candidate provided response.';
-
-      setAnalysisStatus('Evaluating technical depth, clarity, and Socratic reasoning...');
-      
-      // Call Gemini Interactions API with gemini-3.7-flash
-      const geminiResult = await analyzeInterview(activeTranscript, currentQuestion.text);
-
-      setAnalysisStatus('Saving structured report to database...');
+      // If user provided an answer for current question but hasn't evaluated it yet, evaluate first
+      if (currentAnswer && !latestEvaluation) {
+        setLocalStatus('Evaluating final question before finishing...');
+        await evaluateAnswer();
+      }
 
       const userId = currentUser?.uid || 'guest-candidate';
       const candidateName = currentUser?.displayName || currentUser?.email?.split('@')[0] || 'Candidate';
 
-      const interviewData = {
-        candidateName,
-        role: `Technical Evaluation - ${currentQuestion.topic || 'Software Engineering'}`,
-        questionsAsked: questions.length > 0 ? questions : [currentQuestion],
-        answers: {
-          ...answers,
-          [currentQuestion.id]: activeTranscript
-        },
-        transcripts: {
-          ...transcripts,
-          [currentQuestion.id]: activeTranscript
-        },
-        overallScore: geminiResult.technicalScore ?? 85,
-        totalScore: geminiResult.technicalScore ?? 85,
-        clarityScore: geminiResult.clarityScore ?? 80,
-        questionsAnswered: totalQuestions || 1,
-        summary: `Evaluation conducted via Gemini 3.7 Flash. Technical score: ${geminiResult.technicalScore}/100, Clarity: ${geminiResult.clarityScore}/100.`,
-        strengths: geminiResult.strengths || [
-          'Demonstrated clear understanding of core concepts',
-          'Good logical structure and articulation'
-        ],
-        areasForGrowth: geminiResult.improvements || [
-          'Consider providing concrete code syntax examples'
-        ],
-        improvedAnswerExample: geminiResult.exampleAnswer || '',
-        detailedFeedback: [
-          {
-            questionId: currentQuestion.id,
-            questionText: currentQuestion.text,
-            userAnswer: activeTranscript,
-            feedback: `Technical Score: ${geminiResult.technicalScore}/100. Clarity: ${geminiResult.clarityScore}/100.\n\nStrengths:\n${geminiResult.strengths?.map((s) => `• ${s}`).join('\n')}\n\nImprovements:\n${geminiResult.improvements?.map((i) => `• ${i}`).join('\n')}\n\nModel Example Answer:\n${geminiResult.exampleAnswer}`,
-            score: geminiResult.technicalScore ?? 85
-          }
-        ],
-        timer,
-        date: new Date().toISOString()
-      };
+      const reportId = await endSession(userId, candidateName);
 
-      // Save to Firestore and local database
-      const reportId = await saveInterviewResult(userId, interviewData);
-
-      setAnalysisStatus('Redirecting to your feedback report...');
+      setLocalStatus('Redirecting to your comprehensive report...');
       navigate(`/report/${reportId}`);
     } catch (err) {
-      console.error('Gemini evaluation or saving error:', err);
-      setAnalysisError(err.message || 'Failed to complete Gemini analysis.');
-      setIsAnalyzing(false);
+      console.error('Error concluding session:', err);
+      setLocalError(err.message || 'Failed to save session history.');
+      setIsEnding(false);
+      setLocalStatus('');
     }
   };
 
-  if (isQuestionsLoading) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] space-y-4">
-        <div className="w-12 h-12 rounded-full border-4 border-primary-fixed-dim border-t-transparent animate-spin" />
-        <p className="font-body-md text-on-surface-variant font-medium">Preparing Socratic Interview Session...</p>
-      </div>
-    );
-  }
+  const isBusy = isLoadingQuestion || isEvaluating || isEnding;
 
   return (
-    <div className="max-w-[1200px] w-full mx-auto p-4 md:p-12 space-y-6 relative">
-      {/* Full screen loading overlay while Gemini analyzes */}
-      {isAnalyzing && (
+    <div className="max-w-[1200px] w-full mx-auto p-4 md:p-10 space-y-6 relative">
+      {/* Loading Overlay */}
+      {isBusy && (
         <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex flex-col items-center justify-center p-6 space-y-6 text-center">
           <div className="relative">
             <div className="w-20 h-20 rounded-full border-4 border-primary-fixed-dim/20 border-t-primary-fixed-dim animate-spin" />
@@ -131,10 +123,14 @@ export function InterviewPage() {
 
           <div className="space-y-2 max-w-md">
             <h3 className="font-display-lg text-2xl font-bold text-on-background">
-              Analyzing with Gemini 3.7 Flash
+              {isEnding
+                ? 'Finalizing Evaluation Report'
+                : isEvaluating
+                ? 'Evaluating with Gemini 3.7 Flash'
+                : 'Crafting Next Interview Question'}
             </h3>
             <p className="font-body-md text-sm text-primary-fixed-dim font-medium animate-pulse">
-              {analysisStatus || 'Processing evaluation...'}
+              {localStatus || 'Processing with Gemini API...'}
             </p>
           </div>
 
@@ -144,83 +140,160 @@ export function InterviewPage() {
         </div>
       )}
 
-      {/* Page Title Header */}
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-2 text-primary-fixed-dim font-label-sm text-xs uppercase tracking-widest">
-          <span className="material-symbols-outlined text-sm">videocam</span>
-          <span>Live Technical Evaluation</span>
+      {/* Header Info */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-primary-fixed-dim font-label-sm text-xs uppercase tracking-widest">
+            <span className="material-symbols-outlined text-sm">school</span>
+            <span>Interactive Socratic Practice Track</span>
+          </div>
+          <h1 className="font-display-lg text-2xl md:text-4xl font-extrabold text-on-background tracking-tight">
+            {topic} Studio
+          </h1>
         </div>
-        <h2 className="font-display-lg text-3xl md:text-4xl font-bold text-on-background">
-          Interview Practice Studio
-        </h2>
+
+        {/* Quick Actions Header */}
+        <button
+          type="button"
+          onClick={handleEndSession}
+          disabled={isBusy}
+          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-surface-container-high border border-white/10 hover:border-error/40 text-on-surface hover:text-error rounded-xl font-body-md text-sm font-semibold transition-all cursor-pointer disabled:opacity-50"
+        >
+          <span className="material-symbols-outlined text-base">stop_circle</span>
+          <span>End Session & View Report</span>
+        </button>
       </div>
 
-      {/* Session Status Bar */}
-      <div className="flex items-center justify-between glass-panel rounded-xl px-6 py-4">
+      {/* Status Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4 glass-panel rounded-xl px-6 py-4">
         <div className="flex items-center gap-2 text-on-surface-variant text-sm font-medium">
           <span className="material-symbols-outlined text-primary-fixed-dim text-base">timer</span>
           <span>
-            Elapsed Time: <strong className="text-on-background font-label-sm">{formatTimer(timer)}</strong>
+            Session Time: <strong className="text-on-background font-label-sm">{formatTimer(timer)}</strong>
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="font-label-sm text-xs font-semibold text-on-surface-variant uppercase tracking-wider">
-            Progress:
-          </span>
-          <span className="font-label-sm text-xs font-bold text-primary-fixed-dim bg-surface-container px-3 py-1 rounded-md border border-white/5">
-            {currentIndex + 1} / {totalQuestions}
-          </span>
+        <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2">
+            <span className="font-label-sm text-xs font-semibold text-on-surface-variant uppercase tracking-wider">
+              Questions Completed:
+            </span>
+            <span className="font-label-sm text-xs font-bold text-primary-fixed-dim bg-surface-container px-3 py-1 rounded-md border border-white/5">
+              {sessionEvaluations.length} Evaluated
+            </span>
+          </div>
         </div>
       </div>
 
-      {analysisError && (
+      {/* Error Notices */}
+      {(localError || contextError) && (
         <div className="p-4 bg-error-container/40 border border-error/50 rounded-xl text-xs text-on-error-container flex items-start gap-3">
           <span className="material-symbols-outlined text-base text-error mt-0.5">error</span>
           <div className="space-y-1">
-            <p className="font-semibold text-error">Evaluation Error</p>
-            <p>{analysisError}</p>
+            <p className="font-semibold text-error">Notice</p>
+            <p>{localError || contextError}</p>
           </div>
         </div>
       )}
 
-      {/* Main Question Component */}
-      <QuestionCard onStopAndAnalyze={(transcript) => handlePerformAnalysisAndSubmit(transcript)} />
+      {/* Main Question Card */}
+      {currentQuestion ? (
+        <QuestionCard onStopAndAnalyze={(transcript) => handleEvaluateCurrentAnswer(transcript)} />
+      ) : (
+        <div className="glass-panel p-12 rounded-2xl flex flex-col items-center justify-center space-y-4">
+          <div className="w-12 h-12 rounded-full border-4 border-primary-fixed-dim border-t-transparent animate-spin" />
+          <p className="font-body-md text-sm text-on-surface-variant font-medium">
+            Generating custom question for {topic}...
+          </p>
+        </div>
+      )}
+
+      {/* Real-time Question Evaluation Card (Appears once evaluated) */}
+      {latestEvaluation && (
+        <div className="ai-glass-panel p-6 rounded-2xl border border-primary-fixed-dim/30 space-y-4 shadow-2xl animate-fade-in">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-primary-fixed-dim text-xl">verified</span>
+              <h3 className="font-headline-md text-lg font-bold text-on-background">
+                Question Feedback & Score
+              </h3>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="bg-primary/20 text-primary-fixed-dim border border-primary-fixed-dim/40 px-3 py-1 rounded-xl text-sm font-bold font-display-lg">
+                Score: {latestEvaluation.score}/100
+              </span>
+              <span className="bg-surface-container text-on-surface-variant px-3 py-1 rounded-xl text-xs font-semibold font-label-sm border border-white/5">
+                Clarity: {latestEvaluation.clarityScore}/100
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+            {latestEvaluation.strengths?.length > 0 && (
+              <div className="bg-surface-container-low p-4 rounded-xl space-y-2 border border-white/5">
+                <span className="font-label-sm text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-sm">check_circle</span>
+                  Strengths
+                </span>
+                <ul className="list-disc list-inside space-y-1 text-xs text-on-surface-variant">
+                  {latestEvaluation.strengths.map((s, i) => (
+                    <li key={i}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {latestEvaluation.improvements?.length > 0 && (
+              <div className="bg-surface-container-low p-4 rounded-xl space-y-2 border border-white/5">
+                <span className="font-label-sm text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-sm">trending_up</span>
+                  Areas for Growth
+                </span>
+                <ul className="list-disc list-inside space-y-1 text-xs text-on-surface-variant">
+                  {latestEvaluation.improvements.map((im, i) => (
+                    <li key={i}>{im}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Action Footer */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-4 border-t border-white/10">
+        {/* Evaluate Button */}
         <button
           type="button"
-          onClick={prevQuestion}
-          disabled={currentIndex === 0 || isAnalyzing}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-body-md font-medium text-sm transition-all border border-white/10 text-on-surface hover:bg-surface-variant/50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+          onClick={() => handleEvaluateCurrentAnswer()}
+          disabled={isBusy || !currentQuestion}
+          className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-secondary-container text-primary-fixed-dim border border-primary-fixed-dim/30 hover:bg-surface-variant rounded-xl font-body-md text-sm font-semibold transition-all cursor-pointer disabled:opacity-50"
         >
-          <span className="material-symbols-outlined text-sm">arrow_back</span>
-          <span>Previous Question</span>
+          <span className="material-symbols-outlined text-base">psychology</span>
+          <span>{latestEvaluation ? 'Re-Evaluate Answer' : 'Submit & Evaluate Answer'}</span>
         </button>
 
-        <div className="flex items-center gap-3">
-          {!isLastQuestion && (
-            <button
-              type="button"
-              onClick={nextQuestion}
-              disabled={isAnalyzing}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-surface-container-high text-on-surface hover:bg-surface-variant rounded-xl font-body-md text-sm font-medium border border-white/10 transition-colors cursor-pointer"
-            >
-              <span>Next</span>
-              <span className="material-symbols-outlined text-sm">arrow_forward</span>
-            </button>
-          )}
-
-          {/* Analyze & Submit */}
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Next Question Button */}
           <button
             type="button"
-            onClick={() => handlePerformAnalysisAndSubmit()}
-            disabled={isAnalyzing}
-            className="inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-primary text-on-primary rounded-xl font-body-md text-sm font-semibold hover:bg-primary-container transition-all duration-200 amber-glow cursor-pointer active:scale-95 disabled:opacity-50"
+            onClick={handleNextQuestion}
+            disabled={isBusy}
+            className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-surface-container-high text-on-surface hover:bg-surface-variant border border-white/10 hover:border-primary-fixed-dim/40 rounded-xl font-body-md text-sm font-semibold transition-all cursor-pointer disabled:opacity-50"
           >
-            <span className="material-symbols-outlined text-base">auto_awesome</span>
-            <span>Analyze with Gemini & View Report</span>
+            <span>Next Question</span>
+            <span className="material-symbols-outlined text-base">arrow_forward</span>
+          </button>
+
+          {/* End Session Button */}
+          <button
+            type="button"
+            onClick={handleEndSession}
+            disabled={isBusy}
+            className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-primary text-on-primary rounded-xl font-body-md text-sm font-semibold hover:bg-primary-container transition-all duration-200 amber-glow cursor-pointer active:scale-95 disabled:opacity-50"
+          >
+            <span className="material-symbols-outlined text-base">check_circle</span>
+            <span>End Session</span>
           </button>
         </div>
       </div>

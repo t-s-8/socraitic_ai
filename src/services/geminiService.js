@@ -74,6 +74,69 @@ export async function transcribeAudio(audioBlob) {
 }
 
 /**
+ * Generates an unlimited, unique, and challenging technical interview question for a given learning path/topic
+ * using the Google GenAI Interactions API (ai.interactions.create) with gemini-3.7-flash.
+ * 
+ * @param {string} topic - Learning path/topic (e.g. 'Web Development', 'AI & ML', 'DSA', 'Data Science', 'C', 'C++', 'Java', 'Python')
+ * @param {string} [difficulty='medium'] - Difficulty level ('easy', 'medium', 'hard')
+ * @param {string[]} [previousQuestions=[]] - Array of previously generated question strings to prevent duplicates
+ * @returns {Promise<{question: string, expectedTopics: string[]}>} Strict JSON containing question and expectedTopics
+ */
+export async function generateQuestions(topic, difficulty = 'medium', previousQuestions = []) {
+  const ai = getAIInstance();
+
+  const previousListFormatted =
+    Array.isArray(previousQuestions) && previousQuestions.length > 0
+      ? previousQuestions.map((q, idx) => `${idx + 1}. "${q}"`).join('\n')
+      : '(None - this is the first question in this session)';
+
+  const prompt = `You are a Principal Software Engineer and expert technical interviewer specializing in ${topic}.
+
+Generate a unique, thought-provoking, and challenging ${difficulty}-level interview question on the topic of "${topic}".
+
+STRICT CONSTRAINTS:
+1. The question must be completely novel, highly practical, and NOT present in or similar to the following previously asked questions:
+${previousListFormatted}
+2. The question must test deep conceptual understanding, architectural tradeoffs, edge cases, or algorithmic intuition.
+3. You must provide a list of key technical topics, keywords, and concepts that a senior candidate is expected to mention in their answer.
+
+You MUST respond strictly with a valid JSON object matching this exact schema:
+{
+  "question": "<A clear, rigorous, and challenging technical interview question>",
+  "expectedTopics": ["<key concept 1>", "<key concept 2>", "<key concept 3>", "<key concept 4>"]
+}
+
+Output ONLY the raw JSON object, without any markdown formatting, markdown code fences, preambles, or commentary.`;
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-3.7-flash',
+    input: prompt
+  });
+
+  const outputText = interaction.output_text;
+  if (!outputText) {
+    throw new Error('Gemini Interactions API returned an empty question response.');
+  }
+
+  try {
+    const cleanedText = outputText.replace(/```json/g, '').replace(/```/g, '').trim();
+    const parsed = JSON.parse(cleanedText);
+
+    if (!parsed.question || !Array.isArray(parsed.expectedTopics)) {
+      throw new Error('Invalid JSON structure returned from Gemini.');
+    }
+
+    return {
+      question: parsed.question,
+      expectedTopics: parsed.expectedTopics
+    };
+  } catch (err) {
+    console.error('Failed to parse generateQuestions output as JSON:', outputText, err);
+    throw new Error('Failed to parse generated question from Gemini: ' + err.message);
+  }
+}
+
+/**
  * Analyzes the user's interview answer transcript against the technical interview question
  * using the Gemini Interactions API (ai.interactions.create) with the gemini-3.7-flash model.
  * 
@@ -134,6 +197,6 @@ Output ONLY the raw JSON object, without any markdown formatting, markdown code 
   }
 }
 
-// Backward compatibility aliases
+// Aliases for compatibility
 export const analyzeInterviewAnswer = (q, t) => analyzeInterview(t, q);
 export const evaluateAnswer = (q, t) => analyzeInterview(t, q);

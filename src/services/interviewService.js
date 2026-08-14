@@ -1,92 +1,206 @@
 /**
- * Mock Interview & Socratic Service with Firestore persistence bridge
+ * Socratic Interview Service with topic categorization & Firestore bridge
  */
 import { getInterviewById as getDbInterviewById } from './dbService';
 
-const MOCK_QUESTIONS = [
-  {
-    id: 'q1',
-    text: 'What is the primary difference between state and props in React, and how does component re-rendering behave when either changes?',
-    topic: 'React Core Architecture',
-    difficulty: 'medium',
-    hints: [
-      'Consider who owns and controls the data in each case.',
-      'Think about mutability: can a child component modify props received from a parent?',
-      'How does React schedule re-renders when `setState` is called vs when parent props change?'
-    ]
-  },
-  {
-    id: 'q2',
-    text: 'Explain how JavaScript asynchronous event loop handles Microtasks vs Macrotasks with respect to Promises and setImmediate/setTimeout.',
-    topic: 'JavaScript Engine',
-    difficulty: 'hard',
-    hints: [
-      'What priority queue does a Promise `.then()` callback enter?',
-      'When does the event loop drain the Microtask queue relative to rendering and Macrotasks?',
-      'Consider code snippet execution order when mixing `async/await`, `setTimeout(..., 0)`, and `queueMicrotask()`.'
-    ]
-  },
-  {
-    id: 'q3',
-    text: 'Why would you choose Tailwind CSS CSS variables / V4 `@import "tailwindcss";` approach over traditional inline style objects in component libraries?',
-    topic: 'Modern CSS & Design Systems',
-    difficulty: 'easy',
-    hints: [
-      'Think about dynamic theme toggling, media queries, and pseudoclasses like `:hover`.',
-      'Consider bundle size, selector performance, and CSS inheritance.',
-      'How does Tailwind V4 leverage native CSS variables for dynamic color palettes?'
-    ]
-  }
-];
-
-const MOCK_REPORTS = {
-  '123': {
-    id: '123',
-    candidateName: 'Alex Morgan',
-    role: 'Senior Frontend Architecture & React Internals',
-    timestamp: new Date().toISOString(),
-    totalScore: 92,
-    questionsAnswered: 3,
-    summary: 'Demonstrated exceptional depth in React internals, event loop mechanics, and modern CSS architecture. Outstanding Socratic reasoning skills when probed with follow-up prompts.',
-    strengths: [
-      'Clear conceptual understanding of React component lifecycles & reconciliation',
-      'Precise explanation of Microtask queue prioritization in V8 engine',
-      'Effective usage of Tailwind CSS design tokens'
-    ],
-    areasForGrowth: [
-      'Could elaborate further on custom scheduler priorities (e.g. React Fiber Scheduler API)'
-    ],
-    detailedFeedback: [
-      {
-        questionId: 'q1',
-        questionText: 'What is the primary difference between state and props in React?',
-        userAnswer: 'Props are passed down from parent components as read-only inputs, whereas state is owned and managed internally by the component. Changes to either trigger a re-render cycle.',
-        feedback: 'Excellent explanation covering data ownership, immutability, and trigger for reconciliation.',
-        score: 95
-      },
-      {
-        questionId: 'q2',
-        questionText: 'Explain JavaScript Event Loop: Microtasks vs Macrotasks.',
-        userAnswer: 'Promises enqueue Microtasks which are completely drained after the current stack frame, before the event loop picks the next Macrotask (like setTimeout).',
-        feedback: 'Accurate and concise explanation of task queue ordering.',
-        score: 90
-      },
-      {
-        questionId: 'q3',
-        questionText: 'Tailwind CSS V4 vs Inline Styles.',
-        userAnswer: 'Tailwind utility classes support full pseudo-element/class states and media queries while compiling to optimized CSS rules with zero JS runtime overhead.',
-        feedback: 'Great highlight of build-time optimization vs runtime style calculations.',
-        score: 91
-      }
-    ]
-  }
+export const CATEGORY_QUESTIONS = {
+  'Web Development': [
+    {
+      id: 'web-1',
+      text: 'What is the primary difference between state and props in React, and how does component re-rendering behave when either changes?',
+      topic: 'Web Development',
+      difficulty: 'medium',
+      hints: [
+        'Consider who owns and controls the data in each case (internal vs passed down).',
+        'Think about mutability: can a child component modify props received from a parent?',
+        'How does React schedule re-renders when `setState` is called vs when parent props change?'
+      ]
+    },
+    {
+      id: 'web-2',
+      text: 'Explain how the browser event loop coordinates Microtasks (Promises) and Macrotasks (setTimeout, requestAnimationFrame) during the render pipeline.',
+      topic: 'Web Development',
+      difficulty: 'hard',
+      hints: [
+        'Which task queue has higher priority upon current stack completion?',
+        'When does layout and paint occur relative to Microtask drainage?'
+      ]
+    }
+  ],
+  'AI & ML': [
+    {
+      id: 'aiml-1',
+      text: 'Explain the core mechanism of the Self-Attention layer in Transformer architectures, and how Scaled Dot-Product Attention computes token relationships.',
+      topic: 'AI & ML',
+      difficulty: 'hard',
+      hints: [
+        'Recall the three vectors: Query (Q), Key (K), and Value (V).',
+        'Why do we divide the dot product Q * K^T by sqrt(d_k)?',
+        'What role does the softmax function play in attention weighting?'
+      ]
+    },
+    {
+      id: 'aiml-2',
+      text: 'What is the vanishing/exploding gradient problem in deep neural networks, and how do residual skip connections (ResNets) mitigate it?',
+      topic: 'AI & ML',
+      difficulty: 'medium',
+      hints: [
+        'Think about backpropagation via the chain rule through repeated matrix multiplications.',
+        'How does F(x) + x alter the derivative during gradient propagation?'
+      ]
+    }
+  ],
+  'DSA': [
+    {
+      id: 'dsa-1',
+      text: 'How would you design an LRU (Least Recently Used) Cache with O(1) time complexity for both get() and put() operations?',
+      topic: 'DSA',
+      difficulty: 'medium',
+      hints: [
+        'Which data structure allows O(1) key lookups?',
+        'Which data structure allows O(1) removals and re-ordering from the head/tail?',
+        'How do you combine a Doubly Linked List with a Hash Map?'
+      ]
+    },
+    {
+      id: 'dsa-2',
+      text: 'Explain Dijkstra algorithm for shortest path finding. When does it fail, and how does the A* search heuristic optimize it?',
+      topic: 'DSA',
+      difficulty: 'hard',
+      hints: [
+        'What data structure is used to greedily select the next minimum cost node?',
+        'Why do negative edge weights cause Dijkstra to produce incorrect paths?'
+      ]
+    }
+  ],
+  'Data Science': [
+    {
+      id: 'ds-1',
+      text: 'What is the bias-variance tradeoff in supervised learning, and how do regularization techniques (L1 Lasso vs L2 Ridge) manage model complexity?',
+      topic: 'Data Science',
+      difficulty: 'medium',
+      hints: [
+        'Define underfitting vs overfitting in terms of bias and variance.',
+        'How does L1 penalty drive coefficients to exact zero compared to L2 squaring?'
+      ]
+    },
+    {
+      id: 'ds-2',
+      text: 'Explain the difference between ROC-AUC and Precision-Recall AUC. In what scenario is PR-AUC strictly preferred?',
+      topic: 'Data Science',
+      difficulty: 'medium',
+      hints: [
+        'Consider severe class imbalance (e.g., fraud detection with 99.9% negative class).',
+        'How does True Negative rate in ROC mask false alarms?'
+      ]
+    }
+  ],
+  'C': [
+    {
+      id: 'c-1',
+      text: 'Explain memory management in C: what are the differences between stack allocation and heap allocation via malloc/free, and what causes undefined behavior and memory leaks?',
+      topic: 'C',
+      difficulty: 'medium',
+      hints: [
+        'Consider scope lifetime and compile-time fixed sizes vs runtime dynamic sizing.',
+        'What happens when a pointer is freed twice (double free) or accessed after free (dangling pointer)?'
+      ]
+    },
+    {
+      id: 'c-2',
+      text: 'How does pointer arithmetic work with respect to data type sizing in C, and what is the difference between void* and typed pointers?',
+      topic: 'C',
+      difficulty: 'hard',
+      hints: [
+        'When you increment `int *p` by 1, how many bytes does the address increment?',
+        'Why can you not dereference or perform arithmetic directly on `void *` without casting?'
+      ]
+    }
+  ],
+  'C++': [
+    {
+      id: 'cpp-1',
+      text: 'Explain the RAII (Resource Acquisition Is Initialization) idiom in C++ and how smart pointers (std::unique_ptr, std::shared_ptr, std::weak_ptr) prevent leaks.',
+      topic: 'C++',
+      difficulty: 'medium',
+      hints: [
+        'How do class destructors guarantee deterministic cleanup upon stack unwinding?',
+        'How does `std::weak_ptr` break circular reference memory cycles in `std::shared_ptr`?'
+      ]
+    },
+    {
+      id: 'cpp-2',
+      text: 'What are Move Semantics and rvalue references (T&&) in modern C++11+, and how does std::move avoid expensive deep copies?',
+      topic: 'C++',
+      difficulty: 'hard',
+      hints: [
+        'Distinguish lvalues (named persistent objects) from rvalues (temporary expressions).',
+        'How does a move constructor transfer resource ownership of heap buffers?'
+      ]
+    }
+  ],
+  'Java': [
+    {
+      id: 'java-1',
+      text: 'How does the Java Virtual Machine (JVM) Garbage Collector work, and what are the roles of the Young (Eden/Survivor) and Old (Tenured) generations?',
+      topic: 'Java',
+      difficulty: 'medium',
+      hints: [
+        'What is the Weak Generational Hypothesis?',
+        'Distinguish Minor GC vs Major/Full GC Stop-The-World pauses.'
+      ]
+    },
+    {
+      id: 'java-2',
+      text: 'Explain the Java Memory Model with respect to the `volatile` keyword, `synchronized` blocks, and atomic variables (`java.util.concurrent.atomic`).',
+      topic: 'Java',
+      difficulty: 'hard',
+      hints: [
+        'How does `volatile` guarantee visibility and prevent CPU instruction reordering without acquiring a lock?',
+        'What CPU hardware primitives (like Compare-And-Swap) power AtomicInteger?'
+      ]
+    }
+  ],
+  'Python': [
+    {
+      id: 'py-1',
+      text: 'Explain Python Global Interpreter Lock (GIL). How does it affect CPU-bound multi-threading vs I/O-bound operations, and how does multiprocessing bypass it?',
+      topic: 'Python',
+      difficulty: 'medium',
+      hints: [
+        'Why does CPython require the GIL for reference counting memory management?',
+        'Why does `asyncio` or `threading` work well for network requests but not heavy mathematical computations?'
+      ]
+    },
+    {
+      id: 'py-2',
+      text: 'How do Python Generators and the `yield` keyword manage lazy evaluation and memory efficiency with the iterator protocol?',
+      topic: 'Python',
+      difficulty: 'medium',
+      hints: [
+        'Contrast returning a full list vs generating items on-demand using `__next__()`.',
+        'How does generator state suspension preserve local variables across yield calls?'
+      ]
+    }
+  ]
 };
 
+// Default fallback list
+export const MOCK_QUESTIONS = [
+  ...CATEGORY_QUESTIONS['Web Development'],
+  ...CATEGORY_QUESTIONS['DSA'],
+  ...CATEGORY_QUESTIONS['Python']
+];
+
 /**
- * Fetch all available interview questions
+ * Fetch interview questions, optionally filtered by selected category
+ * @param {string} [category]
  */
-export async function getQuestions() {
-  await new Promise((resolve) => setTimeout(resolve, 200));
+export async function getQuestions(category) {
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  if (category && CATEGORY_QUESTIONS[category]) {
+    return CATEGORY_QUESTIONS[category];
+  }
   return MOCK_QUESTIONS;
 }
 
@@ -95,7 +209,6 @@ export async function getQuestions() {
  * @param {string} reportId 
  */
 export async function getReportById(reportId) {
-  // First check database / local store
   try {
     const dbRecord = await getDbInterviewById(reportId);
     if (dbRecord) {
@@ -105,38 +218,28 @@ export async function getReportById(reportId) {
     console.warn('Error reading from db in getReportById:', err);
   }
 
-  // Check mock store
-  if (MOCK_REPORTS[reportId]) {
-    return MOCK_REPORTS[reportId];
-  }
-
-  // Generic fallback report
   return {
     id: reportId,
-    candidateName: 'Guest Candidate',
-    role: 'Software Developer',
+    candidateName: 'Candidate',
+    role: 'Software Developer - Socratic Screen',
     timestamp: new Date().toISOString(),
     totalScore: 88,
-    questionsAnswered: 3,
+    questionsAnswered: 2,
     summary: `Session report generated for ID #${reportId}. Strong analytical problem solving and Socratic question engagement throughout the session.`,
     strengths: ['Analytical clarity', 'Structured answer composition', 'Rapid iteration'],
     areasForGrowth: ['Provide code snippets in responses when possible'],
-    detailedFeedback: MOCK_QUESTIONS.map((q, idx) => ({
+    detailedFeedback: MOCK_QUESTIONS.slice(0, 2).map((q, idx) => ({
       questionId: q.id,
       questionText: q.text,
       userAnswer: 'Candidate provided a structured explanation addressing core constraints.',
       feedback: 'Solid foundational knowledge demonstrated.',
-      score: 85 + idx * 4
+      score: 85 + idx * 5
     }))
   };
 }
 
-/**
- * Submit interview responses and generate report ID
- * @param {Array<{questionId: string, answer: string}>} responses 
- */
-export async function submitInterview(responses) {
-  await new Promise((resolve) => setTimeout(resolve, 300));
+export async function submitInterview() {
+  await new Promise((resolve) => setTimeout(resolve, 200));
   const newReportId = 'rep-' + Math.floor(1000 + Math.random() * 9000);
   return {
     reportId: newReportId,
