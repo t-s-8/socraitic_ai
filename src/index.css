@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@theme {
+  --color-background: #0e1515;
+  --color-surface: #0e1515;
+  --color-surface-dim: #0e1515;
+  --color-surface-bright: #333b3a;
+  --color-surface-container-lowest: #080f0f;
+  --color-surface-container-low: #161d1d;
+  --color-surface-container: #1a2121;
+  --color-surface-container-high: #242b2b;
+  --color-surface-container-highest: #2f3636;
+  --color-surface-variant: #2f3636;
+
+  --color-primary: #ffd79b;
+  --color-primary-fixed: #ffdeac;
+  --color-primary-fixed-dim: #ffba38;
+  --color-primary-container: #ffb300;
+  --color-on-primary: #432c00;
+  --color-on-primary-container: #6b4900;
+
+  --color-secondary: #b5cbca;
+  --color-secondary-container: #384d4d;
+  --color-on-secondary: #203434;
+
+  --color-tertiary: #cae2e1;
+  --color-tertiary-container: #afc6c6;
+
+  --color-on-background: #dde4e3;
+  --color-on-surface: #dde4e3;
+  --color-on-surface-variant: #d6c4ac;
+
+  --font-display-lg: 'Geist', sans-serif;
+  --font-headline-lg: 'Geist', sans-serif;
+  --font-headline-md: 'Geist', sans-serif;
+  --font-body-lg: 'Geist', sans-serif;
+  --font-body-md: 'Geist', sans-serif;
+  --font-label-sm: 'JetBrains Mono', monospace;
+}
+
+body {
+  margin: 0;
+  font-family: 'Geist', sans-serif;
+  background-color: #0e1515;
+  color: #dde4e3;
+  min-height: 100vh;
+}
+
+.glass-panel {
+  background-color: rgba(22, 29, 29, 0.8);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.ai-glass-panel {
+  background-color: rgba(47, 54, 54, 0.8);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-top: 1px solid rgba(255, 186, 56, 0.3);
+  border-left: 1px solid rgba(255, 186, 56, 0.3);
+  border-right: 1px solid rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.progress-ring-circle {
+  transition: stroke-dashoffset 1s ease-in-out;
+  transform: rotate(-90deg);
+  transform-origin: 50% 50%;
+}
+
+.amber-glow {
+  box-shadow: 0 0 15px rgba(255, 186, 56, 0.15);
+}
+
+details > summary {
+  list-style: none;
+}
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+
